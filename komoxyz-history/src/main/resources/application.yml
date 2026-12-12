@@ -33,6 +33,8 @@ spring:
       server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
       discovery:
         enabled: ${NACOS_DISCOVERY_ENABLED:true}
+        # 注册失败只记 ERROR 不杀进程：引擎重启时服务与 Nacos 同时拉起，首轮注册会撞上 STARTING
+        fail-fast: ${NACOS_DISCOVERY_FAIL_FAST:false}
 
   data:
     # 只读：/fences/{id}/locations 的围栏几何、crs=local 的 zone 标定参数
@@ -76,8 +78,6 @@ komoxyz:
     flush-interval: ${HISTORY_FLUSH_INTERVAL:1s}
     # 队列满时阻塞消费（反压），不丢消息；能撑住的本钱是刷写只要 1s
     queue-capacity: ${HISTORY_QUEUE_CAPACITY:10000}
-    # 单租户部署；多租户由网关的 X-Tenant 注入，历史行这里只做汇总
-    tenant-id: ${HISTORY_TENANT_ID:default}
     # 查询缺省窗口：分区表必须能裁剪到少数分区，不带时间范围不允许全扫
     default-window: ${HISTORY_DEFAULT_WINDOW:24h}
     default-limit: ${HISTORY_DEFAULT_LIMIT:1000}

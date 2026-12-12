@@ -30,6 +30,8 @@ spring:
       server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
       discovery:
         enabled: ${NACOS_DISCOVERY_ENABLED:true}
+        # 注册失败只记 ERROR 不杀进程：引擎重启时服务与 Nacos 同时拉起，首轮注册会撞上 STARTING
+        fail-fast: ${NACOS_DISCOVERY_FAIL_FAST:false}
 
 rocketmq:
   name-server: ${ROCKETMQ_NAMESRV_ADDR:localhost:9876}

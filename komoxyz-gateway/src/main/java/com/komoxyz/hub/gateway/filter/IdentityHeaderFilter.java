@@ -2,6 +2,7 @@ package com.komoxyz.hub.gateway.filter;
 
 import org.springframework.boot.autoconfigure.security.SecurityProperties;
 import org.springframework.core.Ordered;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -23,11 +24,14 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * 把已验签的身份注入下游请求头：{@code X-Subject} / {@code X-Tenant} / {@code X-Role}。
+ * 把已验签的身份注入下游请求头：{@code X-Subject} / {@code X-Role}。
  *
- * <p><b>红线：先剥离客户端自带的同名头。</b>这三个头是内部契约，业务模块只读头、
+ * <p><b>红线：先剥离客户端自带的同名头。</b>这两个头是内部契约，业务模块只读头、
  * 不再解 token；若网关不剥离，任何客户端带一个 {@code X-Subject: admin} 就能免 token 冒充。
  * 剥离发生在同一次 {@code mutate()} 里，不存在"先转发后覆盖"的窗口。
+ *
+ * <p>单租户部署：本过滤器不再注入租户头，并且把客户端自带的租户头一并剥掉 ——
+ * 下游没有任何租户分支，留着它只会被误当成隔离依据。
  *
  * <p>为什么 order 是 {@code SecurityProperties.DEFAULT_FILTER_ORDER + 10}：
  * {@code ReactiveSecurityContextHolder} 里的 context 由 Security 的 WebFilter 写入，
@@ -38,11 +42,8 @@ import java.util.stream.Collectors;
 public class IdentityHeaderFilter implements WebFilter, Ordered {
 
     public static final String SUBJECT_HEADER = "X-Subject";
-    public static final String TENANT_HEADER = "X-Tenant";
     public static final String ROLE_HEADER = "X-Role";
 
-    /** 身份可能放在这些 claim 里：tenant 是内部约定，其余兼容常见 IdP 的命名。 */
-    private static final List<String> TENANT_CLAIMS = List.of("tenant", "tenant_id", "org", "org_id");
     private static final List<String> ROLE_CLAIMS = List.of("roles", "role", "groups");
 
     @Override
@@ -66,17 +67,11 @@ public class IdentityHeaderFilter implements WebFilter, Ordered {
      */
     private ServerWebExchange withIdentity(ServerWebExchange exchange, Authentication authentication) {
         String subject = authentication.getName();
-        String tenant = claim(authentication, TENANT_CLAIMS);
         String role = role(authentication);
         ServerHttpRequest mutated = exchange.getRequest().mutate()
                 .headers(headers -> {
-                    headers.remove(SUBJECT_HEADER);
-                    headers.remove(TENANT_HEADER);
-                    headers.remove(ROLE_HEADER);
+                    stripClientIdentityHeaders(headers);
                     headers.set(SUBJECT_HEADER, subject);
-                    if (StringUtils.hasText(tenant)) {
-                        headers.set(TENANT_HEADER, tenant);
-                    }
                     if (StringUtils.hasText(role)) {
                         headers.set(ROLE_HEADER, role);
                     }
@@ -92,20 +87,20 @@ public class IdentityHeaderFilter implements WebFilter, Ordered {
      * "白名单"就成了伪造身份头的旁路。
      */
     private ServerWebExchange stripClientHeaders(ServerWebExchange exchange) {
-        boolean forged = exchange.getRequest().getHeaders().containsKey(SUBJECT_HEADER)
-                || exchange.getRequest().getHeaders().containsKey(TENANT_HEADER)
-                || exchange.getRequest().getHeaders().containsKey(ROLE_HEADER);
-        if (!forged) {
-            return exchange;
-        }
         ServerHttpRequest mutated = exchange.getRequest().mutate()
-                .headers(headers -> {
-                    headers.remove(SUBJECT_HEADER);
-                    headers.remove(TENANT_HEADER);
-                    headers.remove(ROLE_HEADER);
-                })
+                .headers(IdentityHeaderFilter::stripClientIdentityHeaders)
                 .build();
         return exchange.mutate().request(mutated).build();
+    }
+
+    /**
+     * 客户端自带的身份头一律不信。租户头一并删掉：单租户部署下它不是隔离依据，
+     * 放下去只会让下游误用。
+     */
+    private static void stripClientIdentityHeaders(HttpHeaders headers) {
+        headers.remove(SUBJECT_HEADER);
+        headers.remove("X-Tenant");
+        headers.remove(ROLE_HEADER);
     }
 
     private String claim(Authentication authentication, List<String> names) {

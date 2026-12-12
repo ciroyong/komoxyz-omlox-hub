@@ -26,15 +26,14 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 
 /**
- * {@code /api/v1/**} 的按租户（缺失时按客户端 IP）令牌桶限流，超限 429。
+ * {@code /api/v1/**} 的按客户端 IP 令牌桶限流，超限 429。
  *
  * <p><b>不用自带 {@code RequestRateLimiter} 的原因：</b>它的 Redis 异常直接变成 500，
  * 违反「限流组件故障必须降级放行」的约束。这里用 {@link TokenBucket} + 显式
  * {@code onErrorResume} 控制失败语义。
  *
- * <p>身份头由 {@link IdentityHeaderFilter} 在 WebFilter 阶段写入，GlobalFilter 在路由
- * 匹配之后执行，因此拿到的 {@code X-Tenant} 是<b>验签过的</b>值，客户端伪造无效
- * （匿名请求没有该头，退化为按 IP）。
+ * <p>单租户部署下没有租户维度，桶 key 只取客户端 IP —— 不要按身份头分桶，
+ * 那会把"谁在用"当成限流维度，与限流要防的资源滥用不是一回事。
  *
  * <p>顺序放在 body 缓存之后、路由转发之前：拒绝时直接写 429，不再进入下游过滤器。
  */
@@ -43,7 +42,6 @@ public class RateLimitGlobalFilter implements GlobalFilter, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(RateLimitGlobalFilter.class);
 
-    private static final String TENANT_KEY_PREFIX = "tenant:";
     private static final String IP_KEY_PREFIX = "ip:";
 
     private final TokenBucket bucket;
@@ -83,10 +81,6 @@ public class RateLimitGlobalFilter implements GlobalFilter, Ordered {
     }
 
     private String bucketKey(ServerHttpRequest request) {
-        String tenant = request.getHeaders().getFirst(IdentityHeaderFilter.TENANT_HEADER);
-        if (tenant != null && !tenant.isBlank()) {
-            return TENANT_KEY_PREFIX + tenant;
-        }
         InetSocketAddress remote = request.getRemoteAddress();
         if (remote == null || remote.getAddress() == null) {
             return IP_KEY_PREFIX + "unknown";

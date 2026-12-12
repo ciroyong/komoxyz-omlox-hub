@@ -30,6 +30,8 @@ spring:
       server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
       discovery:
         enabled: ${NACOS_DISCOVERY_ENABLED:true}
+        # 注册失败只记 ERROR 不杀进程：引擎重启时服务与 Nacos 同时拉起，首轮注册会撞上 STARTING
+        fail-fast: ${NACOS_DISCOVERY_FAIL_FAST:false}
         # 本地只想跑通网关、不连 Nacos 时：NACOS_DISCOVERY_ENABLED=false
 
     gateway:
@@ -92,7 +94,7 @@ spring:
         - id: ops
           uri: lb://komoxyz-ops
           predicates:
-            - Path=/api/v1/stats/**,/api/v1/license/**,/api/v1/health,/api/v1/health/**,/api/v1/version,/api/v1/validator/**,/api/v1/adapters/**
+            - Path=/api/v1/health,/api/v1/health/**,/api/v1/version,/api/v1/validator/**,/api/v1/adapters/**
 
         # ---- 5) 实体 CRUD：兜底（含 trackables/{id}/location 单点最新位置） ----
         - id: entity
@@ -117,7 +119,7 @@ komoxyz:
         - /actuator/health/**
     rate-limit:
       enabled: true
-      # 每秒 100、突发 200：/api/v1/** 按 X-Tenant（无则按客户端 IP）计。
+      # 每秒 100、突发 200：/api/v1/** 按客户端 IP 计。
       replenish-rate: 100
       burst-capacity: 200
 

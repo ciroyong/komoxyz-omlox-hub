@@ -15,6 +15,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -103,8 +104,15 @@ class RouteTableTest {
     void opsEndpointsAreNotSwallowedByEntity() {
         assertEquals("ops", firstMatch("/api/v1/health"));
         assertEquals("ops", firstMatch("/api/v1/version"));
-        assertEquals("ops", firstMatch("/api/v1/stats/summary"));
+        assertEquals("ops", firstMatch("/api/v1/adapters/cisco"));
         assertEquals("ops", firstMatch("/api/v1/validator/location"));
+    }
+
+    @Test
+    void retiredOpsGroupsHaveNoRoute() {
+        // 单租户定性与用量报表下线后，网关不再有对应的 Path 谓词：请求在网关直接 404
+        assertNull(firstMatch("/api/v1/license/info"));
+        assertNull(firstMatch("/api/v1/stats/consumption/current"));
     }
 
     @Test

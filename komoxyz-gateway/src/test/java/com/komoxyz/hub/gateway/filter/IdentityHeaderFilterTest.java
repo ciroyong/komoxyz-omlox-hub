@@ -19,29 +19,30 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 身份透传的三条红线：
  * <ol>
  *   <li>验签后的身份覆盖客户端同名头（防伪造）；</li>
  *   <li>匿名请求（白名单）也要剥掉伪造头，不能留旁路；</li>
- *   <li>token 没有 tenant claim 时不写空头（业务侧按"单租户"处理）。</li>
+ *   <li>单租户部署：客户端自带的租户头一律剥掉，既不注入也不消费。</li>
  * </ol>
  */
 class IdentityHeaderFilterTest {
+
+    /** HTTP 头名不区分大小写；测试里用小写，避免把已删除的租户常量名带回来。 */
+    private static final String CLIENT_TENANT = "x-tenant";
 
     private final IdentityHeaderFilter filter = new IdentityHeaderFilter();
 
     @Test
     void forgedClientHeadersAreReplacedByTokenIdentity() {
-        Authentication authentication = authentication(
-                token("alice", "acme", List.of("viewer", "planner")));
+        Authentication authentication = authentication(token("alice", List.of("viewer", "planner")));
         ServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest
                 .get("/api/v1/zones")
                 .header("X-Subject", "admin")
-                .header("X-Tenant", "evil-corp")
+                .header(CLIENT_TENANT, "evil-corp")
                 .header("X-Role", "admin")
                 .build());
 
@@ -52,8 +53,8 @@ class IdentityHeaderFilterTest {
 
         HttpHeaders headers = downstream.get().getRequest().getHeaders();
         assertEquals("alice", headers.getFirst(IdentityHeaderFilter.SUBJECT_HEADER));
-        assertEquals("acme", headers.getFirst(IdentityHeaderFilter.TENANT_HEADER));
         assertEquals("viewer,planner", headers.getFirst(IdentityHeaderFilter.ROLE_HEADER));
+        assertTrue(headers.getOrEmpty(CLIENT_TENANT).isEmpty());
     }
 
     @Test
@@ -61,7 +62,7 @@ class IdentityHeaderFilterTest {
         ServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest
                 .get("/api/v1/health")
                 .header("X-Subject", "admin")
-                .header("X-Tenant", "evil-corp")
+                .header(CLIENT_TENANT, "evil-corp")
                 .build());
 
         AtomicReference<ServerWebExchange> downstream = new AtomicReference<>();
@@ -69,23 +70,26 @@ class IdentityHeaderFilterTest {
 
         ServerHttpRequest forwarded = downstream.get().getRequest();
         assertFalse(forwarded.getHeaders().containsKey(IdentityHeaderFilter.SUBJECT_HEADER));
-        assertFalse(forwarded.getHeaders().containsKey(IdentityHeaderFilter.TENANT_HEADER));
+        assertTrue(forwarded.getHeaders().getOrEmpty(CLIENT_TENANT).isEmpty());
     }
 
     @Test
-    void anonymousRequestWithoutHeadersIsPassedThroughUnchanged() {
+    void anonymousRequestWithoutHeadersIsForwardedWithoutIdentity() {
         ServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.get("/api/v1/health").build());
 
         AtomicReference<ServerWebExchange> downstream = new AtomicReference<>();
         filter.filter(exchange, capture(downstream)).block();
 
-        assertSame(exchange, downstream.get());
+        HttpHeaders headers = downstream.get().getRequest().getHeaders();
+        assertFalse(headers.containsKey(IdentityHeaderFilter.SUBJECT_HEADER));
+        assertFalse(headers.containsKey(IdentityHeaderFilter.ROLE_HEADER));
+        assertTrue(headers.getOrEmpty(CLIENT_TENANT).isEmpty());
     }
 
     @Test
-    void tenantHeaderIsOmittedWhenTokenHasNoTenantClaim() {
-        Authentication authentication = authentication(token("bob", null, null));
+    void roleFallsBackToAuthoritiesWhenTokenHasNoRoleClaim() {
+        Authentication authentication = authentication(token("bob", null));
         ServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.get("/api/v1/zones").build());
 
@@ -96,9 +100,9 @@ class IdentityHeaderFilterTest {
 
         HttpHeaders headers = downstream.get().getRequest().getHeaders();
         assertEquals("bob", headers.getFirst(IdentityHeaderFilter.SUBJECT_HEADER));
-        assertNull(headers.getFirst(IdentityHeaderFilter.TENANT_HEADER));
         // token 没有 roles/groups claim 时回落到 authorities，而不是丢空
         assertEquals("SCOPE_read", headers.getFirst(IdentityHeaderFilter.ROLE_HEADER));
+        assertTrue(headers.getOrEmpty(CLIENT_TENANT).isEmpty());
     }
 
     private static org.springframework.web.server.WebFilterChain capture(
@@ -109,15 +113,12 @@ class IdentityHeaderFilterTest {
         };
     }
 
-    private static Jwt token(String subject, String tenant, List<String> roles) {
+    private static Jwt token(String subject, List<String> roles) {
         Jwt.Builder builder = Jwt.withTokenValue("token")
                 .header("alg", "RS256")
                 .subject(subject)
                 .issuedAt(Instant.now())
                 .expiresAt(Instant.now().plusSeconds(60));
-        if (tenant != null) {
-            builder.claim("tenant", tenant);
-        }
         if (roles != null) {
             builder.claim("roles", roles);
         }

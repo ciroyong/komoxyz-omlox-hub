@@ -7,9 +7,9 @@ import java.util.UUID;
 /**
  * 本 hub 实例的身份与启动时刻。
  *
- * <p>{@code hub_instance_id} 是 {@code Lease} 的必填字段，规范要求它唯一标识"是谁在续租"。
- * 这里在进程启动时生成一次 UUID：重启即变，正是租约想要的效果——新实例必须重新登记，
- * 不能让旧实例的身份被复用。
+ * <p>{@code hub_instance_id} 唯一标识"本进程是谁"。这里在进程启动时生成一次 UUID：
+ * 重启即换新 id，旧实例的身份不会被复用，便于在日志与 {@code /health/system}
+ * 里区分是哪一个进程在回答。
  *
  * <p>{@code startedAt} 供 {@code GET /health/system} 计算 uptime。用 {@link Clock}
  * 而不是直接 {@code Instant.now()}，单测可以把时间钉死。

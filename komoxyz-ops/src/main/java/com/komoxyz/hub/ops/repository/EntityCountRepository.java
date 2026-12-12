@@ -8,9 +8,8 @@ import org.springframework.stereotype.Component;
 /**
  * Mongo 侧的实体计数。
  *
- * <p>只做 {@code count}，不读文档：用量报表的存量字段（{@code zones_no} 等）理论上
- * 由 {@code usage_daily} 携带，但历史行可能还没被写过，这时用它兜底，避免客户端看到
- * "明明建了 10 个 zone，报表里是 0"。
+ * <p>只做 {@code count}，不读文档：实体计数（{@code zones_no} 等）的唯一来源就是这里，
+ * 每次请求现数一遍，避免客户端看到"明明建了 10 个 zone，报表里是 0"。
  *
  * <p>集合名是<b>单数</b>（{@code zone} / {@code fence} / {@code trackable}），与
  * entity 模块 {@code EntityTypes} 的约定一致。

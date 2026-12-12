@@ -93,9 +93,15 @@ public final class FenceStateMachine {
      * {@code INSIDE} 的转移：
      * <pre>
      * d &lt;= 0                          无事件
-     * 0 &lt; d &lt;= exit_tolerance         迟滞区：exit_delay &gt; 0 → EXITING_PENDING，否则 OUTSIDE + EXIT
-     * d &gt; exit_tolerance              还配了延迟/容差超时 → EXITING_PENDING，否则 OUTSIDE + EXIT
+     * 0 &lt; d &lt;= exit_tolerance         迟滞区：tolerance_timeout &gt; 0 → EXITING_PENDING，否则保持 INSIDE
+     * d &gt; exit_tolerance              配了 exit_delay / tolerance_timeout → EXITING_PENDING，否则 OUTSIDE + EXIT
      * </pre>
+     *
+     * <p>方向依据规范原文：{@code a location which was previously inside a fence will remain
+     * within the fence when its distance to the fence is less than or equal to the given
+     * tolerance} —— 迟滞带内<b>不产生任何事件</b>，`tolerance_timeout` 才是“在带内停留多久后
+     * 承认真的离开”。{@code exit_delay} 管的是带外的 imminent exit（去抖），两者职责不同，
+     * 不能拿 exit_delay 当带内的确认窗口。
      */
     private static FenceTransition fromInside(double d, ResolvedTolerances tol) {
         if (d <= 0) {
@@ -103,10 +109,11 @@ public final class FenceStateMachine {
         }
         boolean withinExitTolerance = toMillimetres(d) <= tol.exitToleranceMm();
         if (withinExitTolerance) {
-            if (tol.exitDelayMs() > 0) {
+            if (tol.toleranceTimeoutMs() > 0) {
+                // 带内但持续超时：到期由 checkPending 发 EXIT（这是规范给的唯一带内退出路径）
                 return FenceTransition.pending(FenceState.EXITING_PENDING);
             }
-            return FenceTransition.exit(FenceTransition.DERIVED_FROM_LOCATION);
+            return FenceTransition.stay(FenceState.INSIDE);
         }
         if (tol.exitDelayMs() > 0 || tol.toleranceTimeoutMs() > 0) {
             return FenceTransition.pending(FenceState.EXITING_PENDING);
@@ -172,7 +179,8 @@ public final class FenceStateMachine {
      *
      * <p>窗口长度取决于<b>落在哪条转移上</b>，所以不能只看状态：
      * 内侧容差带用 {@code entry_tolerance_timeout}，真正进入用 {@code entry_delay}；
-     * 迟滞区用 {@code exit_delay}，更远用 {@code exit_delay}/{@code tolerance_timeout}。
+     * 外侧迟滞带用 {@code tolerance_timeout}（带内保持多久才算真的离开），
+     * 带外（超出容差）用 {@code exit_delay}；只配了 {@code tolerance_timeout} 时用它兼容。
      *
      * @return 到期时刻；不需要计时器（直接产出事件的转移）返回 {@code null}
      */
@@ -185,9 +193,10 @@ public final class FenceStateMachine {
                     : tol.entryDelayMs());
             case EXITING_PENDING -> {
                 boolean withinExitTolerance = toMillimetres(signedDistance) <= tol.exitToleranceMm();
+                // 带内：只有 tolerance_timeout 能确认退出；带外：exit_delay 优先，缺省回落到 tolerance_timeout
                 windowMs = withinExitTolerance
-                        ? safePositive(tol.exitDelayMs())
-                        : safePositive(Math.max(tol.exitDelayMs(), tol.toleranceTimeoutMs()));
+                        ? safePositive(tol.toleranceTimeoutMs())
+                        : safePositive(tol.exitDelayMs() > 0 ? tol.exitDelayMs() : tol.toleranceTimeoutMs());
             }
             default -> windowMs = 0L;
         }

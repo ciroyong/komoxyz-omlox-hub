@@ -11,7 +11,7 @@ import java.util.UUID;
 /**
  * PostgreSQL 侧实体的公共基类。
  *
- * <p><b>只适用于普通表</b>（如 {@code usage_daily}）。分区表（{@code location_history} 等）
+ * <p><b>只适用于普通表</b>（整行单主键、非分区）。分区表（{@code location_history} 等）
  * 的复合主键 {@code (id, ts)} MyBatis-Plus 表达不了，那些表走手写 XML，不要继承本类。
  *
  * <p>时间字段一律 {@link OffsetDateTime}：{@code LocalDateTime} 会按 JVM 时区解释

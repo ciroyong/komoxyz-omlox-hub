@@ -6,9 +6,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /**
  * 运维面入口。
  *
- * <p>提供 stats / license / health / version / validator / adapters 六组端点。
- * 是唯一同时连 MongoDB（实体计数）与 PostgreSQL（用量汇总）的模块 ——
- * 注意不要在同一事务里跨这两库写。
+ * <p>提供 health / version / validator / adapters 四组端点。
+ * 实体计数只读 MongoDB；不持有任何可写状态，重启不影响数据面。
  */
 @SpringBootApplication
 public class OpsApplication {

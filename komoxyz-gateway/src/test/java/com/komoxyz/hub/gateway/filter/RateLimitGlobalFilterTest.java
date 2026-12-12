@@ -38,19 +38,19 @@ class RateLimitGlobalFilterTest {
     private final RateLimitProperties enabled = new RateLimitProperties(true, 100, 200);
 
     @Test
-    void allowedRequestGoesDownstreamAndIsKeyedByTenant() {
+    void allowedRequestGoesDownstreamAndIsKeyedByClientIp() {
         TokenBucket bucket = mock(TokenBucket.class);
-        when(bucket.tryConsume("tenant:acme")).thenReturn(Mono.just(true));
+        when(bucket.tryConsume("ip:203.0.113.7")).thenReturn(Mono.just(true));
         ServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest
                 .get("/api/v1/zones")
-                .header(IdentityHeaderFilter.TENANT_HEADER, "acme")
+                .remoteAddress(new java.net.InetSocketAddress("203.0.113.7", 5000))
                 .build());
 
         AtomicReference<ServerWebExchange> downstream = new AtomicReference<>();
         filter(bucket).filter(exchange, capture(downstream)).block();
 
         assertNotNull(downstream.get());
-        verify(bucket).tryConsume("tenant:acme");
+        verify(bucket).tryConsume("ip:203.0.113.7");
     }
 
     @Test
@@ -59,7 +59,7 @@ class RateLimitGlobalFilterTest {
         when(bucket.tryConsume(anyString())).thenReturn(Mono.just(false));
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest
                 .get("/api/v1/zones")
-                .header(IdentityHeaderFilter.TENANT_HEADER, "acme")
+                .remoteAddress(new java.net.InetSocketAddress("203.0.113.7", 5000))
                 .build());
 
         AtomicReference<ServerWebExchange> downstream = new AtomicReference<>();
@@ -114,17 +114,15 @@ class RateLimitGlobalFilterTest {
     }
 
     @Test
-    void anonymousRequestIsKeyedByClientIp() {
+    void requestWithoutRemoteAddressFallsBackToUnknownKey() {
         TokenBucket bucket = mock(TokenBucket.class);
-        when(bucket.tryConsume("ip:203.0.113.7")).thenReturn(Mono.just(true));
-        ServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest
-                .get("/api/v1/health")
-                .remoteAddress(new java.net.InetSocketAddress("203.0.113.7", 5000))
-                .build());
+        when(bucket.tryConsume("ip:unknown")).thenReturn(Mono.just(true));
+        ServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/health").build());
 
         filter(bucket).filter(exchange, capture(new AtomicReference<>())).block();
 
-        verify(bucket).tryConsume("ip:203.0.113.7");
+        verify(bucket).tryConsume("ip:unknown");
     }
 
     @Test

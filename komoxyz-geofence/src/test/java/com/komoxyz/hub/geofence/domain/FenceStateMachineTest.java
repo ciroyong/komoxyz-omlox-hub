@@ -139,20 +139,21 @@ class FenceStateMachineTest {
         }
 
         @Test
-        @DisplayName("迟滞区内且无 exit_delay：直接 OUTSIDE + region_exit")
-        void exitsInsideHysteresisWithoutDelay() {
+        @DisplayName("迟滞区内且没配 tolerance_timeout：保持 INSIDE，不发事件（规范：remain within）")
+        void staysInsideHysteresisWithoutToleranceTimeout() {
             ResolvedTolerances tol = new ResolvedTolerances(ResolvedTolerances.NO_TIMEOUT, 3000, 0, 0, 0, 0, 0);
 
             FenceTransition transition = FenceStateMachine.accept(FenceState.INSIDE, 2.0, tol);
 
-            assertEquals(FenceState.OUTSIDE, transition.next());
-            assertEquals(FenceEventType.REGION_EXIT, transition.event());
+            assertEquals(FenceState.INSIDE, transition.next());
+            assertFalse(transition.hasEvent());
+            assertNull(FenceStateMachine.pendingDeadline(transition, 2.0, tol, NOW));
         }
 
         @Test
-        @DisplayName("迟滞区内且 exit_delay > 0：EXITING_PENDING，窗口 = exit_delay")
+        @DisplayName("迟滞区内且 tolerance_timeout > 0：EXITING_PENDING，窗口 = tolerance_timeout")
         void delaysExitInsideHysteresis() {
-            ResolvedTolerances tol = new ResolvedTolerances(ResolvedTolerances.NO_TIMEOUT, 3000, 0, 0, 0, 2000, 0);
+            ResolvedTolerances tol = new ResolvedTolerances(ResolvedTolerances.NO_TIMEOUT, 3000, 0, 2000, 0, 0, 0);
 
             FenceTransition transition = FenceStateMachine.accept(FenceState.INSIDE, 2.0, tol);
 
@@ -174,14 +175,14 @@ class FenceStateMachineTest {
         }
 
         @Test
-        @DisplayName("出了迟滞区但配了 tolerance_timeout：EXITING_PENDING，窗口取两者较大值")
+        @DisplayName("出了迟滞区：EXITING_PENDING，窗口取 exit_delay（不取 max）")
         void delaysExitBeyondHysteresis() {
             ResolvedTolerances tol = new ResolvedTolerances(ResolvedTolerances.NO_TIMEOUT, 3000, 0, 5000, 0, 1000, 0);
 
             FenceTransition transition = FenceStateMachine.accept(FenceState.INSIDE, 10.0, tol);
 
             assertEquals(FenceState.EXITING_PENDING, transition.next());
-            assertEquals(NOW.plusMillis(5000), FenceStateMachine.pendingDeadline(transition, 10.0, tol, NOW));
+            assertEquals(NOW.plusMillis(1000), FenceStateMachine.pendingDeadline(transition, 10.0, tol, NOW));
         }
     }
 
@@ -299,10 +300,10 @@ class FenceStateMachineTest {
     }
 
     @Test
-    @DisplayName("抖动抑制：exit_delay 窗口内回摆不产生 EXIT，全程只 1 个 ENTER")
+    @DisplayName("抖动抑制：exit_tolerance 容差带内回摆不发 EXIT，全程只 1 个 ENTER")
     void jitterProducesSingleEntry() {
-        // 注意：单独配 exit_tolerance 不抑制事件（卡 §4.2：迟滞带内 exit_delay=0 也是立即 EXIT），
-        // 真正抑抖的是确认窗口。这里按 GeofenceService.plan 的顺序模拟。
+        // exit_tolerance=5m 把所有回摆（±1.5m）都兜在带内，带内不产生任何事件；
+        // 带外的去抖由 exit_delay 管（见 delaysExitBeyondHysteresis）。这里按 GeofenceService.plan 的顺序模拟。
         ResolvedTolerances tol = new ResolvedTolerances(ResolvedTolerances.NO_TIMEOUT, 5000, 0, 0, 0, 3000, 0);
         double[] visits = {-0.5, 1.0, -1.0, 1.2, -0.8, 1.5, -1.0};
 
@@ -333,7 +334,7 @@ class FenceStateMachineTest {
 
         assertEquals(FenceState.INSIDE, state, "最后一次回摆落在内侧，应回到 INSIDE");
         assertEquals(1, entries);
-        assertEquals(0, exits, "确认窗口内的回摆不应产生任何 EXIT");
+        assertEquals(0, exits, "容差带内的回摆不应产生任何 EXIT");
     }
 
     @Test

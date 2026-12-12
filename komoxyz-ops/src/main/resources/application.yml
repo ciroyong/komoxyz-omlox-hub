@@ -1,8 +1,7 @@
 # ============================================================================
-# komoxyz-ops —— stats / license / health / version / validator / adapters
+# komoxyz-ops —— health / version / validator / adapters
 #
-# 唯一同时连 MongoDB 与 PostgreSQL 的模块。
-# 红线：不要把 Mongo 写与 PG 写放进同一个 @Transactional —— 跨库不回滚也不报错。
+# 只读 MongoDB（实体计数）；PG 数据源保留在配置里，但已无 SQL 路径。
 # ============================================================================
 server:
   # 宿主机直跑用设计端口；容器内由 SERVER_PORT=8080 覆盖（deploy/docker-compose.yml）。
@@ -40,6 +39,8 @@ spring:
       server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
       discovery:
         enabled: ${NACOS_DISCOVERY_ENABLED:true}
+        # 注册失败只记 ERROR 不杀进程：引擎重启时服务与 Nacos 同时拉起，首轮注册会撞上 STARTING
+        fail-fast: ${NACOS_DISCOVERY_FAIL_FAST:false}
 
 # Cisco 适配器把转换后的位置按 provider 顺序投 hub_location_normalized。
 # 同步发送 + 3 次重试：一条坏数据不能让整批 204 变成 5xx。
@@ -60,19 +61,13 @@ mybatis-plus:
 
 komoxyz:
   ops:
-    # 单租户部署的默认归属，与 komoxyz.history.tenant-id 同语义
+    # 部署标识：这套 hub 属于哪个租户。单租户部署，不参与任何查询过滤。
+    # 选这个方案就是为了不假装支持多租户 —— 见 docs/coding-tasks/T10。
     tenant-id: ${TENANT_ID:default}
     version: ${APP_VERSION:1.0.0-SNAPSHOT}
     # 规范实现的 omlox API 版本；不要填成本产品版本号
     api-version: ${API_VERSION:1.2.1}
     vendor: ${VENDOR:komoxyz}
-    # license 租约：锁 30s（防并发续签）/ 租约 24h / 宽限 7d / 试用 30d
-    lease-lock-key: ${LICENSE_LEASE_LOCK:lock:license:lease}
-    lease-lock-ttl: 30s
-    lease-ttl: 24h
-    grace-period: 7d
-    trial-period: 30d
-    customer-email: ${LICENSE_CUSTOMER_EMAIL:trial@komoxyz.local}
     # /health/ws 聚合：Nacos 里的 stream 服务名 + 单实例 actuator 读超时
     stream-service-id: ${STREAM_SERVICE_ID:komoxyz-stream}
     ws-metrics-timeout: 2s

@@ -33,8 +33,6 @@ class PersistenceContractTest {
 
     private static final String LOCATION_NS =
             "com.komoxyz.hub.history.repository.LocationHistoryMapper.";
-    private static final String USAGE_NS =
-            "com.komoxyz.hub.history.repository.UsageDailyMapper.";
     private static final String FENCE_NS =
             "com.komoxyz.hub.history.repository.FenceEventMapper.";
 
@@ -47,7 +45,6 @@ class PersistenceContractTest {
         for (String resource : List.of(
                 "mapper/LocationHistoryMapper.xml",
                 "mapper/FenceEventMapper.xml",
-                "mapper/UsageDailyMapper.xml",
                 "mapper/MaintenanceMapper.xml")) {
             try (InputStream in = PersistenceContractTest.class.getClassLoader().getResourceAsStream(resource)) {
                 assertThat(in).as("mapper resource %s", resource).isNotNull();
@@ -164,33 +161,6 @@ class PersistenceContractTest {
     }
 
     @Test
-    void usageDailyUsesPlusForTrafficAndGreatestForStock() {
-        String sql = normalize(configuration
-                .getMappedStatement(USAGE_NS + "upsertDaily")
-                .getBoundSql(Map.ofEntries(
-                        Map.entry("day", java.time.LocalDate.now()),
-                        Map.entry("tenantId", "default"),
-                        Map.entry("locationUpdates", 1L),
-                        Map.entry("fenceEvents", 1L),
-                        Map.entry("collisionEvents", 0L),
-                        Map.entry("proximityUpdates", 0L),
-                        Map.entry("trackableMotions", 0L),
-                        Map.entry("zonesNo", 0),
-                        Map.entry("fencesNo", 0),
-                        Map.entry("trackablesNo", 0),
-                        Map.entry("zoneSqm", java.math.BigDecimal.ZERO)))
-                .getSql());
-
-        assertThat(sql)
-                .contains("usage_daily.locationupdates + EXCLUDED.locationupdates")
-                .contains("usage_daily.fenceevents + EXCLUDED.fenceevents")
-                .contains("GREATEST(usage_daily.zones_no, EXCLUDED.zones_no)")
-                .contains("GREATEST(usage_daily.fences_no, EXCLUDED.fences_no)")
-                .contains("GREATEST(usage_daily.trackables_no, EXCLUDED.trackables_no)")
-                .contains("GREATEST(usage_daily.zone_sqm, EXCLUDED.zone_sqm)");
-    }
-
-    @Test
     void fenceEventInsertIsIdempotentToo() {
         FenceEventRecord record = new FenceEventRecord();
         record.setId(java.util.UUID.randomUUID());
@@ -249,9 +219,5 @@ class PersistenceContractTest {
     @Test
     void mapperInterfaceIsBoundInTheSameConfiguration() {
         assertThat(configuration.hasMapper(LocationHistoryMapper.class)).isTrue();
-    }
-
-    private static String normalize(String sql) {
-        return sql.replaceAll("\\s+", " ").trim();
     }
 }

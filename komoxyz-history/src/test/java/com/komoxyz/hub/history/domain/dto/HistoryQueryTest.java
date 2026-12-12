@@ -29,7 +29,6 @@ class HistoryQueryTest {
             500,
             Duration.ofSeconds(1),
             10_000,
-            "default",
             Duration.ofHours(24),
             1000,
             5000,

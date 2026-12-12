@@ -17,7 +17,6 @@ import java.time.Duration;
  * @param collisionEventTopic 碰撞事件 topic，落 {@code collision_event}
  * @param flushInterval   攒批最长等待：到点即使没满 500 条也发，否则低流量下轨迹永远不落库
  * @param queueCapacity   攒批队列容量；满时阻塞消费线程（反压），不是丢弃
- * @param tenantId        单租户部署时的用量归属；多租户由网关 {@code X-Tenant} 注入后再扩
  * @param defaultWindow   请求不带 {@code from}/{@code to} 时的窗口
  * @param locationRetention 轨迹保留期，到期直接 DROP PARTITION（不是 DELETE）
  */
@@ -30,7 +29,6 @@ public record HistoryProperties(
         @DefaultValue("500") int batchSize,
         @DefaultValue("1s") Duration flushInterval,
         @DefaultValue("10000") int queueCapacity,
-        @DefaultValue("default") String tenantId,
         @DefaultValue("24h") Duration defaultWindow,
         @DefaultValue("1000") int defaultLimit,
         @DefaultValue("5000") int maxLimit,

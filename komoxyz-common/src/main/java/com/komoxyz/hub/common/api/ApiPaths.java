@@ -22,8 +22,6 @@ public final class ApiPaths {
     public static final String FENCES = BASE + "/fences";
     public static final String ANCHORS = BASE + "/anchors";
 
-    public static final String STATS = BASE + "/stats";
-    public static final String LICENSE = BASE + "/license";
     public static final String ADAPTERS = BASE + "/adapters";
     public static final String VALIDATOR = BASE + "/validator";
     public static final String HEALTH = BASE + "/health";
