@@ -1,0 +1,139 @@
+# ============================================================================
+# komoxyz-gateway —— API 网关（WebFlux）
+#
+# 路由表只写 /api/v1 一套前缀；/deephub/v1|v2 的兼容别名由
+# CompatPathWebFilter 在路由匹配前改写，不在这里重复 predicate。
+# ============================================================================
+server:
+  # 宿主机直跑用设计端口；容器内由 SERVER_PORT=8080 覆盖（deploy/docker-compose.yml）。
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+spring:
+  application:
+    name: komoxyz-gateway
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+  data:
+    redis:
+      # 限流令牌桶。容器内由 compose 注入 REDIS_HOST；本地起回落到 localhost
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      # 连接超时压短：Redis 不可用时要尽快 fail-open，不能挂着请求等
+      connect-timeout: 2s
+      timeout: 2s
+
+  cloud:
+    nacos:
+      # 容器内由 compose 注入 nacos:8848；本地起则回落到 localhost
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      discovery:
+        enabled: ${NACOS_DISCOVERY_ENABLED:true}
+        # 本地只想跑通网关、不连 Nacos 时：NACOS_DISCOVERY_ENABLED=false
+
+    gateway:
+      # CORS 由网关统一处理，避免各服务各写一份后响应头重复
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowed-origin-patterns: "*"
+            allowed-methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+            allowed-headers: "*"
+            max-age: 3600
+      default-filters:
+        - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials
+
+      # 顺序敏感：具体路径必须排在通配之前，Gateway 取第一个命中
+      routes:
+        # ---- 1) 历史序列查询：必须最先，否则被下面的 /trackables/** 兜底抢走 ----
+        # 这两个端点要查 PG 分区表，属于 komoxyz-history 而非 entity
+        - id: history-trackable
+          uri: lb://komoxyz-history
+          predicates:
+            - Path=/api/v1/trackables/*/locations
+
+        - id: history-fence
+          uri: lb://komoxyz-history
+          predicates:
+            - Path=/api/v1/fences/*/locations,/api/v1/fences/*/motions
+
+        # ---- 1.5) 反查「谁在谁里面」：答案只在 geofence 的 fence:state ----
+        # 这四条必须排在下面的 /fences/** 与 /trackables/**、/providers/** 兜底之前，
+        # 否则 Gateway 取第一个命中，会被 entity 接走（entity 没有这些端点 → 404）。
+        # 只匹配三个路径段，不会抢走 GET /fences/{id} 这种两段路径。
+        - id: geofence-occupancy
+          uri: lb://komoxyz-geofence
+          predicates:
+            - Path=/api/v1/fences/*/providers,/api/v1/fences/*/trackables,/api/v1/providers/*/fences,/api/v1/trackables/*/fences
+
+        # ---- 2) 位置写入：先于 entity 的 /providers/** 通配 ----
+        # 必须带 Method 谓词：ingest 没有 GET /providers/locations（那是 entity 的读取端点），
+        # 只静写 Path 会把 GET 也送到 ingest，直接 405。
+        # sensors 的读写在同一个 Path 上（GET 回读、PUT 透传），单独一条不限制方法。
+        - id: ingest-sensors
+          uri: lb://komoxyz-ingest
+          predicates:
+            - Path=/api/v1/providers/*/sensors
+
+        - id: ingest-write
+          uri: lb://komoxyz-ingest
+          predicates:
+            - Path=/api/v1/providers/locations,/api/v1/providers/*/location,/api/v1/providers/proximities,/api/v1/providers/*/proximity
+            - Method=PUT,DELETE
+
+        # ---- 3) 实时推送 ----
+        - id: stream-ws
+          uri: lb://komoxyz-stream
+          predicates:
+            - Path=/api/v1/ws/**
+
+        # ---- 4) 运维面 ----
+        - id: ops
+          uri: lb://komoxyz-ops
+          predicates:
+            - Path=/api/v1/stats/**,/api/v1/license/**,/api/v1/health,/api/v1/health/**,/api/v1/version,/api/v1/validator/**,/api/v1/adapters/**
+
+        # ---- 5) 实体 CRUD：兜底（含 trackables/{id}/location 单点最新位置） ----
+        - id: entity
+          uri: lb://komoxyz-entity
+          predicates:
+            - Path=/api/v1/zones/**,/api/v1/trackables/**,/api/v1/providers/**,/api/v1/fences/**,/api/v1/anchors/**
+
+komoxyz:
+  gateway:
+    security:
+      # 两种验签方式二选一（都配时 jwk-set-uri 优先）：
+      # 生产接 OpenID Provider，密钥轮换交给 JWKS：
+      #   jwk-set-uri: https://idp.example.com/.well-known/jwks.json
+      # 离线部署 / 联调用固定 PEM 公钥（classpath: 或 file:）：
+      #   public-key-location: file:/etc/komoxyz/jwt-public.pem
+      # 环境变量名按 Spring 宽松绑定：KOMOXYZ_GATEWAY_SECURITY_JWKSETURI /
+      # KOMOXYZ_GATEWAY_SECURITY_PUBLICKEYLOCATION。两者都不配时除白名单外全部 401。
+      permit-all:
+        - /api/v1/health
+        - /api/v1/version
+        - /actuator/health
+        - /actuator/health/**
+    rate-limit:
+      enabled: true
+      # 每秒 100、突发 200：/api/v1/** 按 X-Tenant（无则按客户端 IP）计。
+      replenish-rate: 100
+      burst-capacity: 200
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,gateway
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    com.komoxyz.hub: DEBUG
+    org.springframework.cloud.gateway: INFO

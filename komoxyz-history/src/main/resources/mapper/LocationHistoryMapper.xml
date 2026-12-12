@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  location_history：唯一写 PG 轨迹的 SQL。
+
+  三个不能省的细节：
+  1. ST_SetSRID(ST_MakePoint(lon, lat, COALESCE(z, 0)), 4326)
+     - 不能把 WKT 字符串塞进 geometry 列；
+     - 列是 geometry(PointZ, 4326)，二维点会被 PG 直接拒绝
+       （ERROR: Column has Z dimension but geometry does not），所以 z 缺省补 0。
+  2. ON CONFLICT (id, ts) DO NOTHING
+     - RocketMQ 是至少一次投递；幂等靠主键冲突，不靠"先查后插"。
+     - 前提是应用侧 id 确定性派生（LocationRecordFactory）。
+  3. #{it.properties, typeHandler=...JsonbTypeHandler}
+     - 不显式指定会报 column is of type jsonb but expression is of type character varying。
+-->
+<mapper namespace="com.komoxyz.hub.history.repository.LocationHistoryMapper">
+
+    <resultMap id="locationRecord" type="com.komoxyz.hub.history.domain.LocationRecord">
+        <id property="id" column="id"
+            typeHandler="com.komoxyz.hub.common.persistence.UuidTypeHandler"/>
+        <result property="ts" column="ts"/>
+        <result property="tsSent" column="ts_sent"/>
+        <result property="providerId" column="provider_id"/>
+        <result property="providerType" column="provider_type"/>
+        <result property="trackableId" column="trackable_id"
+                typeHandler="com.komoxyz.hub.common.persistence.UuidTypeHandler"/>
+        <result property="zoneId" column="zone_id"/>
+        <result property="source" column="source"/>
+        <result property="lon" column="lon"/>
+        <result property="lat" column="lat"/>
+        <result property="z" column="z"/>
+        <result property="localX" column="local_x"/>
+        <result property="localY" column="local_y"/>
+        <result property="localZ" column="local_z"/>
+        <result property="crs" column="crs"/>
+        <result property="accuracy" column="accuracy"/>
+        <result property="speed" column="speed"/>
+        <result property="course" column="course"/>
+        <result property="floor" column="floor"/>
+        <result property="elevationRef" column="elevation_ref"/>
+        <result property="trueHeading" column="true_heading"/>
+        <result property="magneticHeading" column="magnetic_heading"/>
+        <result property="headingAccuracy" column="heading_accuracy"/>
+        <result property="properties" column="properties"
+                typeHandler="com.komoxyz.hub.common.persistence.JsonbTypeHandler"/>
+        <result property="ingestedAt" column="ingested_at"/>
+    </resultMap>
+
+    <!--
+      读取必须把 geom 拆成 lon/lat/z：
+      直接映射 geometry 得到的是 EWKB 十六进制串（0101000080...），不是坐标。
+      NULLIF(ST_Z(...), 0) 把"未知高程"还原成 null —— 写入时补的 0 不能当成真实高程返回。
+    -->
+    <sql id="columns">
+        l.id, l.ts, l.ts_sent, l.provider_id, l.provider_type, l.trackable_id, l.zone_id, l.source,
+        ST_X(l.geom) AS lon, ST_Y(l.geom) AS lat, NULLIF(ST_Z(l.geom), 0) AS z,
+        l.local_x, l.local_y, l.local_z, l.crs, l.accuracy, l.speed, l.course, l.floor,
+        l.elevation_ref, l.true_heading, l.magnetic_heading, l.heading_accuracy,
+        l.properties, l.ingested_at
+    </sql>
+
+    <insert id="batchInsert">
+        INSERT INTO location_history
+          (id, ts, ts_sent, provider_id, provider_type, trackable_id, zone_id, source,
+           geom, local_x, local_y, local_z, crs, accuracy, speed, course, floor,
+           elevation_ref, true_heading, magnetic_heading, heading_accuracy, properties, ingested_at)
+        VALUES
+        <foreach collection="list" item="it" separator=",">
+            (#{it.id, typeHandler=com.komoxyz.hub.common.persistence.UuidTypeHandler},
+             #{it.ts}, #{it.tsSent}, #{it.providerId}, #{it.providerType},
+             #{it.trackableId, typeHandler=com.komoxyz.hub.common.persistence.UuidTypeHandler},
+             #{it.zoneId}, #{it.source},
+             CASE WHEN #{it.lon,jdbcType=DOUBLE} IS NULL OR #{it.lat,jdbcType=DOUBLE} IS NULL THEN NULL
+                  ELSE ST_SetSRID(ST_MakePoint(#{it.lon,jdbcType=DOUBLE}, #{it.lat,jdbcType=DOUBLE},
+                                               COALESCE(#{it.z,jdbcType=DOUBLE}, 0)), 4326) END,
+             #{it.localX}, #{it.localY}, #{it.localZ}, #{it.crs},
+             #{it.accuracy}, #{it.speed}, #{it.course}, #{it.floor},
+             #{it.elevationRef}, #{it.trueHeading}, #{it.magneticHeading}, #{it.headingAccuracy},
+             #{it.properties, typeHandler=com.komoxyz.hub.common.persistence.JsonbTypeHandler},
+             #{it.ingestedAt})
+        </foreach>
+        ON CONFLICT (id, ts) DO NOTHING
+    </insert>
+
+    <select id="selectByTrackable" resultMap="locationRecord">
+        SELECT <include refid="columns"/>
+        FROM location_history l
+        WHERE l.trackable_id = #{trackableId, typeHandler=com.komoxyz.hub.common.persistence.UuidTypeHandler}
+          AND l.ts &gt;= #{from} AND l.ts &lt; #{to}
+        ORDER BY l.ts DESC
+        LIMIT #{limit}
+    </select>
+
+    <!--
+      DISTINCT ON 取"每个 provider 在窗口内最后出现的位置"：
+      规范要的是"当前/最后已知"，而不是把 provider 的全部历史平铺给客户端。
+      每个位置只读一次，带 ts 范围，DISTINCT ON 的排序前缀就是索引列。
+    -->
+    <select id="selectLatestInFenceByProvider" resultMap="locationRecord">
+        SELECT * FROM (
+            SELECT DISTINCT ON (l.provider_id)
+                <include refid="columns"/>
+            FROM location_history l
+            WHERE l.ts &gt;= #{from} AND l.ts &lt; #{to}
+              AND l.geom IS NOT NULL
+              <choose>
+                  <when test="wkt != null">
+                      AND ST_Contains(ST_GeomFromText(#{wkt}, 4326), ST_Force2D(l.geom))
+                  </when>
+                  <otherwise>
+                      AND ST_DWithin(ST_Force2D(l.geom)::geography,
+                                     ST_SetSRID(ST_MakePoint(#{lon}, #{lat}), 4326)::geography,
+                                     #{radius})
+                  </otherwise>
+              </choose>
+            ORDER BY l.provider_id, l.ts DESC
+        ) latest
+        ORDER BY latest.ts DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectLatestInFenceByTrackable" resultMap="locationRecord">
+        SELECT * FROM (
+            SELECT DISTINCT ON (l.trackable_id)
+                <include refid="columns"/>
+            FROM location_history l
+            WHERE l.ts &gt;= #{from} AND l.ts &lt; #{to}
+              AND l.trackable_id IS NOT NULL
+              AND l.geom IS NOT NULL
+              <choose>
+                  <when test="wkt != null">
+                      AND ST_Contains(ST_GeomFromText(#{wkt}, 4326), ST_Force2D(l.geom))
+                  </when>
+                  <otherwise>
+                      AND ST_DWithin(ST_Force2D(l.geom)::geography,
+                                     ST_SetSRID(ST_MakePoint(#{lon}, #{lat}), 4326)::geography,
+                                     #{radius})
+                  </otherwise>
+              </choose>
+            ORDER BY l.trackable_id, l.ts DESC
+        ) latest
+        ORDER BY latest.ts DESC
+        LIMIT #{limit}
+    </select>
+</mapper>

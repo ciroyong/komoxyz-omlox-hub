@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  fence_event：只追加。
+
+  geom 允许为空：事件消息本身不带坐标（FenceEvent 规范只有 fence/provider/trackable + 时间），
+  这里不臆造位置。event_type 落的是 DB CHECK 值（ENTER/EXIT/UPDATE），映射在
+  FenceEventRecordFactory 里完成。
+-->
+<mapper namespace="com.komoxyz.hub.history.repository.FenceEventMapper">
+
+    <insert id="batchInsert">
+        INSERT INTO fence_event
+          (id, ts, fence_id, event_type, provider_id, trackable_id, zone_id,
+           geom, distance, in_tolerance, edge_id, derived_from, properties)
+        VALUES
+        <foreach collection="list" item="it" separator=",">
+            (#{it.id, typeHandler=com.komoxyz.hub.common.persistence.UuidTypeHandler},
+             #{it.ts},
+             #{it.fenceId, typeHandler=com.komoxyz.hub.common.persistence.UuidTypeHandler},
+             #{it.eventType}, #{it.providerId},
+             #{it.trackableId, typeHandler=com.komoxyz.hub.common.persistence.UuidTypeHandler},
+             #{it.zoneId},
+             CASE WHEN #{it.lon,jdbcType=DOUBLE} IS NULL OR #{it.lat,jdbcType=DOUBLE} IS NULL THEN NULL
+                  ELSE ST_SetSRID(ST_MakePoint(#{it.lon,jdbcType=DOUBLE}, #{it.lat,jdbcType=DOUBLE},
+                                               COALESCE(#{it.z,jdbcType=DOUBLE}, 0)), 4326) END,
+             #{it.distance}, #{it.inTolerance}, #{it.edgeId}, #{it.derivedFrom},
+             #{it.properties, typeHandler=com.komoxyz.hub.common.persistence.JsonbTypeHandler})
+        </foreach>
+        ON CONFLICT (id, ts) DO NOTHING
+    </insert>
+</mapper>

@@ -1,0 +1,59 @@
+# ============================================================================
+# komoxyz-entity —— 实体 CRUD（唯一写 MongoDB）
+#
+# 虚拟线程开启：本模块是典型「收下即返回」的 IO 等待路径。
+# ============================================================================
+server:
+  # 宿主机直跑（mvn spring-boot:run）时用设计端口；容器内由 SERVER_PORT=8080 覆盖，
+  # 见 deploy/docker-compose.yml 的 x-java-env。两边都显式，不靠隐式约定。
+  port: ${SERVER_PORT:8081}
+  shutdown: graceful
+
+spring:
+  application:
+    name: komoxyz-entity
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  threads:
+    virtual:
+      enabled: true
+
+  data:
+    mongodb:
+      # compose 注入的 SPRING_DATA_MONGODB_URI 优先级高于这里的默认值
+      uri: ${MONGODB_URI:mongodb://hub:changeme@localhost:27017/komoxyz_hub?authSource=admin}
+      # 必须是 standard：Java 驱动默认 UNSPECIFIED，写入与读回用不同 subtype，
+      # 表现为「刚写的 UUID 查不出来」，且不报错。
+      uuid-representation: standard
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      discovery:
+        enabled: ${NACOS_DISCOVERY_ENABLED:true}
+
+rocketmq:
+  name-server: ${ROCKETMQ_NAMESRV_ADDR:localhost:9876}
+  producer:
+    group: komoxyz-entity
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # mappings 只为验收（T03 完成标准要求能列出全部端点），不参与业务
+        include: health,info,metrics,mappings
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    com.komoxyz.hub: DEBUG

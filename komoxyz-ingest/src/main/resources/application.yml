@@ -1,0 +1,86 @@
+# ============================================================================
+# komoxyz-ingest —— 位置接入 + 变换 + 规则择优
+#
+# 虚拟线程开启：PUT /locations 是纯 IO 等待（读缓存 → 算 → 落 Redis → 投 MQ）。
+# 注意变换与规则匹配是 CPU 密集的同步计算，虚拟线程不会让它更快，
+# 只是不会拖垮请求线程池 —— 真正的并行度仍受 CPU 核数限制。
+# ============================================================================
+server:
+  # 宿主机直跑用设计端口；容器内由 SERVER_PORT=8080 覆盖（deploy/docker-compose.yml）。
+  port: ${SERVER_PORT:8082}
+  shutdown: graceful
+
+spring:
+  application:
+    name: komoxyz-ingest
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  threads:
+    virtual:
+      enabled: true
+
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://hub:changeme@localhost:27017/komoxyz_hub?authSource=admin}
+      uuid-representation: standard
+      # 只读快照，连接数给少一点即可
+      auto-index-creation: false
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      discovery:
+        enabled: ${NACOS_DISCOVERY_ENABLED:true}
+
+rocketmq:
+  name-server: ${ROCKETMQ_NAMESRV_ADDR:localhost:9876}
+  producer:
+    group: komoxyz-ingest
+    # 位置消息是高频小消息，同步发送会拖长请求链路
+    send-message-timeout: 3000
+
+# MQTT 接入通道（EMQX）
+komoxyz:
+  mqtt:
+    enabled: ${MQTT_ENABLED:true}
+    broker-url: ${MQTT_BROKER_URL:tcp://localhost:1883}
+    client-id: ${MQTT_CLIENT_ID:komoxyz-ingest}
+    # omlox 规范的 provider 上报 Topic：最后一层是 provider_id，用 + 通配单层。
+    # 事件处理里优先用 body 的 provider_id，两者不一致时打 WARN（见 MqttLocationListener）。
+    inbound-topic: ${MQTT_INBOUND_TOPIC:omlox/json/location_updates/pub/+}
+    qos: 1
+
+  ingest:
+    # 快照缓存 TTL：广播（hub_entity_changed）会精确失效，TTL 只是丢消息时的兜底
+    snapshot-ttl-seconds: ${INGEST_SNAPSHOT_TTL:60}
+    # 位置热态 TTL 的缺省值；实际值 = 3 × (provider.fence_timeout > trackable.fence_timeout > 此值)
+    default-fence-timeout-seconds: ${INGEST_DEFAULT_FENCE_TIMEOUT:300}
+    # loc:last_ts 的保留时长：比位置 TTL 长得多，否则重启后幂等窗口消失
+    last-ts-ttl-seconds: ${INGEST_LAST_TS_TTL:3600}
+    # sensor 透传的保留时长（AnyType，只存不解析）
+    sensor-ttl-seconds: ${INGEST_SENSOR_TTL:86400}
+    # 未知 provider 是否拒绝（写位置 404 / 读 sensors 404）。默认关：omlox 允许先接线后建档。
+    # 用显式占位符而不是靠 relaxed binding —— 多词属性名从环境变量绑定时，
+    # 究竟是 REQUIREKNOWNPROVIDER 还是 REQUIRE_KNOWN_PROVIDER 取决于绑定器的映射规则，
+    # 占位符没有这层歧义（变量名即为字面量）。
+    require-known-provider: ${INGEST_REQUIRE_KNOWN_PROVIDER:false}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    com.komoxyz.hub: DEBUG

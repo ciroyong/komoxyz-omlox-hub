@@ -1,0 +1,77 @@
+# ============================================================================
+# komoxyz-geofence —— 围栏状态机 + 碰撞检测
+#
+# 刻意【不】开虚拟线程：围栏判定是 CPU 密集的几何运算，
+# 虚拟线程只增加调度开销，不提高并行度。并发靠 RocketMQ 的消费线程数。
+# ============================================================================
+server:
+  # 宿主机直跑用设计端口；容器内由 SERVER_PORT=8080 覆盖（deploy/docker-compose.yml）。
+  port: ${SERVER_PORT:8083}
+  shutdown: graceful
+
+spring:
+  application:
+    name: komoxyz-geofence
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://hub:changeme@localhost:27017/komoxyz_hub?authSource=admin}
+      uuid-representation: standard
+      auto-index-creation: false
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      discovery:
+        enabled: ${NACOS_DISCOVERY_ENABLED:true}
+
+rocketmq:
+  name-server: ${ROCKETMQ_NAMESRV_ADDR:localhost:9876}
+  producer:
+    group: komoxyz-geofence
+
+komoxyz:
+  geofence:
+    # 顺序消费：分区键 = provider_id，保证同一 provider 的位置严格同序，
+    # 否则 ENTER/EXIT 会颠倒，容差计时器也会错乱。
+    consumer-group: ${GEOFENCE_CONSUMER_GROUP:komoxyz-geofence-locnorm}
+    # topic 只能用下划线：RocketMQ 允许的字符集是 ^[%|a-zA-Z0-9_-]+$，
+    # 点号（hub.location.normalized）会让客户端在发送前直接抛 MQClientException。
+    location-topic: ${LOCATION_TOPIC:hub_location_normalized}
+    fence-event-topic: ${FENCE_EVENT_TOPIC:hub_fence_event}
+    collision-event-topic: ${COLLISION_EVENT_TOPIC:hub_collision_event}
+    entity-changed-topic: ${ENTITY_CHANGED_TOPIC:hub_entity_changed}
+    dlq-topic: ${DLQ_TOPIC:hub_dlq}
+    # provider / trackable 快照缓存（与 ingest 同策略：TTL 只能兜底，广播才是主路径）
+    snapshot-ttl-seconds: ${GEOFENCE_SNAPSHOT_TTL:60}
+    # 楼层高（米）：floor -> z 的换算基准
+    floor-height-meters: ${GEOFENCE_FLOOR_HEIGHT:3.0}
+    # 查询包围盒的外扩（米）：容差可能来自 provider/trackable，比围栏自身的大，
+    # 粗筛阶段必须多放一点，否则“在容差区内”的判定会被索引挡掉
+    candidate-margin-meters: ${GEOFENCE_CANDIDATE_MARGIN:5.0}
+    # 状态机超时扫描（毫秒）：EXIT 靠定时器驱动，不靠下一条位置
+    sweep-interval-ms: ${GEOFENCE_SWEEP_INTERVAL:1000}
+    # 碰撞持续事件的重发间隔（毫秒）
+    colliding-interval-ms: ${GEOFENCE_COLLIDING_INTERVAL:1000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    com.komoxyz.hub: DEBUG

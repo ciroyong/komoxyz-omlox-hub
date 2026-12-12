@@ -1,0 +1,105 @@
+# ============================================================================
+# komoxyz-history —— RocketMQ → PostgreSQL 批量落库 + 历史查询
+#
+# 轨迹表是月分区，读路径必须带 ts 范围，否则全分区扫描。
+# ============================================================================
+server:
+  # 宿主机直跑用设计端口；容器内由 SERVER_PORT=8080 覆盖（deploy/docker-compose.yml）。
+  port: ${SERVER_PORT:8085}
+  shutdown: graceful
+
+spring:
+  application:
+    name: komoxyz-history
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+  datasource:
+    # reWriteBatchedInserts 必开：否则 PG 驱动把 JDBC batch 拆成 N 条独立 INSERT，
+    # 批量写拿不到任何收益。
+    url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/komoxyz_hub?reWriteBatchedInserts=true}
+    username: ${POSTGRES_USER:hub}
+    password: ${POSTGRES_PASSWORD:changeme}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 4
+      connection-timeout: 3000
+      # 批量写入是长事务，leak 阈值给宽一些
+      leak-detection-threshold: 30000
+
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      discovery:
+        enabled: ${NACOS_DISCOVERY_ENABLED:true}
+
+  data:
+    # 只读：/fences/{id}/locations 的围栏几何、crs=local 的 zone 标定参数
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://hub:changeme@localhost:27017/komoxyz_hub?authSource=admin}
+      uuid-representation: standard
+      auto-index-creation: false
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    # PostgreSQL 下 null 参数不能发成 OTHER，否则 jsonb/uuid 列报类型错
+    jdbc-type-for-null: 'null'
+    # 不在日志里打印完整 SQL 参数，轨迹写入量太大会刷爆日志
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+  global-config:
+    banner: false
+    db-config:
+      # 主键由应用生成；不用 AUTO（无序列）也不用 ASSIGN_ID（雪花与本系统 UUID 约定不符）
+      id-type: input
+  mapper-locations: classpath*:/mapper/**/*.xml
+
+rocketmq:
+  name-server: ${ROCKETMQ_NAMESRV_ADDR:localhost:9876}
+  producer:
+    group: komoxyz-history
+
+komoxyz:
+  history:
+    consumer-group: ${HISTORY_CONSUMER_GROUP:komoxyz-history-consumer}
+    # topic 名只能用下划线：hub.location.normalized 会在发送前抛 MQClientException（T04 踩过）
+    location-topic: ${LOCATION_TOPIC:hub_location_normalized}
+    fence-event-topic: ${FENCE_EVENT_TOPIC:hub_fence_event}
+    # 碰撞事件 topic：必须与 geofence 的 komoxyz.geofence.collision-event-topic 一致。
+    # 这里必须写进 yml：@RocketMQMessageListener 的 topic 是占位符，靠 Environment 解析，
+    # 只在 @ConfigurationProperties 里声明组件不会被注册进 Environment，占位符就会原样留存
+    # （表现为消费者去订阅一个叫 ${...} 的 topic，表里永远没数据）。
+    collision-event-topic: ${COLLISION_EVENT_TOPIC:hub_collision_event}
+    # 攒批写入：满 batch-size 条或到 flush-interval 先到先发
+    batch-size: ${HISTORY_BATCH_SIZE:500}
+    flush-interval: ${HISTORY_FLUSH_INTERVAL:1s}
+    # 队列满时阻塞消费（反压），不丢消息；能撑住的本钱是刷写只要 1s
+    queue-capacity: ${HISTORY_QUEUE_CAPACITY:10000}
+    # 单租户部署；多租户由网关的 X-Tenant 注入，历史行这里只做汇总
+    tenant-id: ${HISTORY_TENANT_ID:default}
+    # 查询缺省窗口：分区表必须能裁剪到少数分区，不带时间范围不允许全扫
+    default-window: ${HISTORY_DEFAULT_WINDOW:24h}
+    default-limit: ${HISTORY_DEFAULT_LIMIT:1000}
+    max-limit: ${HISTORY_MAX_LIMIT:5000}
+    # 分区维护（每天 00:05）：建未来 2 个月，轨迹保留 90 天，事件保留 365 天
+    partition-cron: ${HISTORY_PARTITION_CRON:0 5 0 * * ?}
+    location-retention: ${HISTORY_RETENTION_LOCATION:90 days}
+    event-retention: ${HISTORY_RETENTION_EVENTS:365 days}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # mappings 只在开发/联调期开启：用于确认三个历史端点已注册（T07 完成标准）
+        include: health,info,metrics,mappings
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    com.komoxyz.hub: DEBUG

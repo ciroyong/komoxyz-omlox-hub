@@ -1,0 +1,26 @@
+# Docker 只读「构建上下文根」的 .dockerignore。
+# 本项目 build.context = 仓库根（= 本目录，多模块 Maven 需要 komoxyz-common 一起参与构建），
+# 所以本文件位置就是正确的，不要挪到 deploy/ 下 —— 那里不生效。
+#
+# 排除一切与编译无关的东西
+**/target/
+**/.git/
+**/.idea/
+**/*.iml
+**/.mvn/wrapper/maven-wrapper.jar
+**/node_modules/
+
+# 部署与文档不进镜像
+docs/
+*.md
+!README.md
+
+# 本地数据与日志
+*.log
+logs/
+data/
+*.hprof
+
+# 系统垃圾
+**/.DS_Store
+**/Thumbs.db

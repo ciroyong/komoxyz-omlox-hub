@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.komoxyz.hub</groupId>
+        <artifactId>komoxyz-hub</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>komoxyz-stream</artifactId>
+    <name>komoxyz-stream</name>
+    <description>WS 订阅 / MQTT 发布 / 服务端过滤 / 按订阅投影 CRS</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.komoxyz.hub</groupId>
+            <artifactId>komoxyz-common</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <!-- omlox 的 WS API 是原生 WebSocket + 自定义消息体，不用 STOMP -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!--
+          刻意不引 data-redis：订阅表是各实例内存里的 ConcurrentHashMap，本模块无状态、
+          扩容不迁移。多带一个 Redis starter 只会让 /actuator/health 多一个用不上的
+          Redis 健康项，Redis 挂了会让 stream 被判 DOWN。
+        -->
+
+        <!--
+          zone / anchor 的只读快照：订阅要 local 坐标时得拿 zone 的标定参数算回去。
+          只读，不写；缓存 60s + hub_entity_changed 精确失效（与 ingest 同策略）。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-mongodb</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
+        </dependency>
+
+        <!-- 订阅 hub.location.normalized，按本地会话过滤后推送 -->
+        <dependency>
+            <groupId>org.apache.rocketmq</groupId>
+            <artifactId>rocketmq-spring-boot-starter</artifactId>
+        </dependency>
+
+        <!--
+          出站 MQTT：omlox 规范的 omlox/json/... 主题树。
+          只要 publish，不需要订阅适配器 —— 直接引 Paho，不用 spring-integration-mqtt。
+        -->
+        <dependency>
+            <groupId>org.eclipse.paho</groupId>
+            <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

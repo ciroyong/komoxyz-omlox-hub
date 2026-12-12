@@ -1,0 +1,99 @@
+# ============================================================================
+# komoxyz-ops —— stats / license / health / version / validator / adapters
+#
+# 唯一同时连 MongoDB 与 PostgreSQL 的模块。
+# 红线：不要把 Mongo 写与 PG 写放进同一个 @Transactional —— 跨库不回滚也不报错。
+# ============================================================================
+server:
+  # 宿主机直跑用设计端口；容器内由 SERVER_PORT=8080 覆盖（deploy/docker-compose.yml）。
+  port: ${SERVER_PORT:8086}
+  shutdown: graceful
+
+spring:
+  application:
+    name: komoxyz-ops
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://hub:changeme@localhost:27017/komoxyz_hub?authSource=admin}
+      uuid-representation: standard
+      auto-index-creation: false
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+
+  datasource:
+    url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/komoxyz_hub?reWriteBatchedInserts=true}
+    username: ${POSTGRES_USER:hub}
+    password: ${POSTGRES_PASSWORD:changeme}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 8
+      minimum-idle: 2
+      connection-timeout: 3000
+
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      discovery:
+        enabled: ${NACOS_DISCOVERY_ENABLED:true}
+
+# Cisco 适配器把转换后的位置按 provider 顺序投 hub_location_normalized。
+# 同步发送 + 3 次重试：一条坏数据不能让整批 204 变成 5xx。
+rocketmq:
+  name-server: ${ROCKETMQ_NAMESRV_ADDR:localhost:9876}
+  producer:
+    group: komoxyz-ops
+    send-message-timeout: 3000
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: input
+  mapper-locations: classpath*:/mapper/**/*.xml
+
+komoxyz:
+  ops:
+    # 单租户部署的默认归属，与 komoxyz.history.tenant-id 同语义
+    tenant-id: ${TENANT_ID:default}
+    version: ${APP_VERSION:1.0.0-SNAPSHOT}
+    # 规范实现的 omlox API 版本；不要填成本产品版本号
+    api-version: ${API_VERSION:1.2.1}
+    vendor: ${VENDOR:komoxyz}
+    # license 租约：锁 30s（防并发续签）/ 租约 24h / 宽限 7d / 试用 30d
+    lease-lock-key: ${LICENSE_LEASE_LOCK:lock:license:lease}
+    lease-lock-ttl: 30s
+    lease-ttl: 24h
+    grace-period: 7d
+    trial-period: 30d
+    customer-email: ${LICENSE_CUSTOMER_EMAIL:trial@komoxyz.local}
+    # /health/ws 聚合：Nacos 里的 stream 服务名 + 单实例 actuator 读超时
+    stream-service-id: ${STREAM_SERVICE_ID:komoxyz-stream}
+    ws-metrics-timeout: 2s
+    # Cisco 适配器投递的 topic（与 ingest/geofence/history 共用）
+    location-topic: ${LOCATION_TOPIC:hub_location_normalized}
+    # Redis SCAN 每批条数；禁用 KEYS *，大 key 空间下 SCAN 不会阻塞主线程
+    scan-count: ${REDIS_SCAN_COUNT:500}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # mappings 供验收：确认 19 个业务端点都已挂载
+        include: health,info,metrics,prometheus,mappings
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    com.komoxyz.hub: DEBUG

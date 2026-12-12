@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.komoxyz.hub</groupId>
+        <artifactId>komoxyz-hub</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>komoxyz-common</artifactId>
+    <packaging>jar</packaging>
+    <name>komoxyz-common</name>
+    <description>
+        共享库（不部署）：omlox schema 模型、错误码、CRS 服务、LocatingRule 表达式解析、
+        MyBatis-Plus TypeHandler、BaseEntity。
+    </description>
+
+    <!--
+      刻意不引 spring-boot-starter-*：
+      这层要保持成纯 library，谁引它都不会被动带入 web / mongo / jdbc 的自动配置。
+      需要 Spring 能力时只引对应的独立模块（spring-context 等）。
+    -->
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-context</artifactId>
+        </dependency>
+
+        <!--
+          @AutoConfiguration + Jackson2ObjectMapperBuilderCustomizer 的来源。
+          注意：customizer 的参数类型 Jackson2ObjectMapperBuilder 在 spring-web 里，
+          只有 spring-boot-autoconfigure 会报「找不到类文件」。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+        <!-- provided：编译期可见，运行期由各模块（web / webflux）自带 -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-web</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!--
+          HubExceptionHandler 里 405/415/缺头/404 的映射要用到 spring-webmvc 与 servlet 类型：
+          MissingRequestHeaderException、HttpRequestMethodNotSupportedException、
+          HttpMediaTypeNotSupportedException 的父类签名带 javax/jakarta ServletException，
+          NoResourceFoundException 则定义在 org.springframework.web.servlet.resource。
+
+          两者都是 provided：只解决编译期可见性，不进 fat jar、不传递到依赖方，
+          因此 WebFlux 的 gateway 不会被动带上 MVC 运行时（那里 @ConditionalOnWebApplication
+          已经把这个 advice 排除掉）。
+        -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-webmvc</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.servlet</groupId>
+            <artifactId>jakarta.servlet-api</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!--
+          mybatis-plus-core：BaseEntity 的 @TableId/@TableField 注解 + TypeHandler 基类。
+          不引 starter，避免在 gateway（WebFlux）里注入 DataSource 自动配置。
+        -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-core</artifactId>
+        </dependency>
+
+        <!--
+          JsonbTypeHandler 要构造 PGobject。用 provided：编译期可见，
+          运行期由真正连库的模块（history / ops）自带驱动，不污染 gateway。
+        -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+
+        <!--
+          只引 API 不引 starter-validation：common 是纯库，校验注解给调用方的 web 层用，
+          自己不应触发 Hibernate Validator 的自动配置。
+          固定英文消息只用到 MessageInterpolator（API 内），不依赖任何 provider 私有类型。
+        -->
+        <dependency>
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!--
+          benchmark 型 zone 的投影计算。proj4j 无 JNI，Alpine(musl) 友好。
+          ⚠️ proj4j-epsg 必须显式引：主包把 EPSG 数据声明为 test scope，
+          运行时缺它会抛 "unknown projection"，且报错不会告诉你缺的是数据包。
+        -->
+        <dependency>
+            <groupId>org.locationtech.proj4j</groupId>
+            <artifactId>proj4j</artifactId>
+            <version>1.3.0</version>
+        </dependency>
+        <dependency>
+            <groupId>org.locationtech.proj4j</groupId>
+            <artifactId>proj4j-epsg</artifactId>
+            <version>1.3.0</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <!-- 坐标变换的往返精度测试需要，测试范围不影响运行时 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!--
+          Hibernate Validator 的消息插值需要 EL（HV000183: Unable to initialize
+          'jakarta.el.ExpressionFactory'）。生产侧由 entity 的 starter-web 经 tomcat-embed-el 带入，
+          common 没有 web 依赖，所以只在测试范围显式补上，供 ValidationLocaleTest 用。
+        -->
+        <dependency>
+            <groupId>org.apache.tomcat.embed</groupId>
+            <artifactId>tomcat-embed-el</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!--
+          仅测试范围：ValidationLocaleTest 需要真实 provider（多语言消息包在 HV jar 里）。
+          生产环境的 provider 由引 starter-validation 的服务自带，common 不传递校验框架。
+        -->
+        <dependency>
+            <groupId>org.hibernate.validator</groupId>
+            <artifactId>hibernate-validator</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

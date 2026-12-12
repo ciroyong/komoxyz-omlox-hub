@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  分区维护。
+
+  互斥用会话级 advisory lock（pg_try_advisory_lock），不用 ShedLock：
+  本模块已经有 PG 连接池，没必要为一把锁引入一张表 + 额外依赖。
+  调用方必须把 lock/unlock 包在同一个事务里（同一连接），否则锁和解锁不在一个会话上。
+-->
+<mapper namespace="com.komoxyz.hub.history.repository.MaintenanceMapper">
+
+    <select id="tryAdvisoryLock" resultType="boolean">
+        SELECT pg_try_advisory_lock(#{key})
+    </select>
+
+    <select id="advisoryUnlock" resultType="boolean">
+        SELECT pg_advisory_unlock(#{key})
+    </select>
+
+    <!-- 函数返回 void：走 execute()，不读结果列；backMonths 负责回填历史月 -->
+    <update id="ensureFuturePartitions">
+        SELECT ensure_future_partitions(#{months}, #{backMonths})
+    </update>
+
+    <!-- 单月补建：写入路径识别到缺分区后调用。table 走 regclass 转换，month 显式声明 DATE -->
+    <update id="ensureMonthlyPartition">
+        SELECT ensure_monthly_partition(#{table}::regclass, #{month,jdbcType=DATE})
+    </update>
+
+    <select id="dropExpiredPartitions" resultType="int">
+        SELECT drop_expired_partitions(#{retention}::interval, string_to_array(#{tablesCsv}, ','))
+    </select>
+</mapper>

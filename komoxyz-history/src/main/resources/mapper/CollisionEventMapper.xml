@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  collision_event：只追加，按月分区。
+
+  trackable_a < trackable_b 是 DDL 的 CHECK 约束（同一对对象只留一条），
+  排序在 CollisionEventRecordFactory 里完成，这里不再排一次。
+
+  geom 允许为空：只有双方都带 position 时才有中点，缺一方就不臆造碰撞点。
+-->
+<mapper namespace="com.komoxyz.hub.history.repository.CollisionEventMapper">
+
+    <insert id="batchInsert">
+        INSERT INTO collision_event
+          (id, ts, event_type, trackable_a, trackable_b, distance, geom, properties)
+        VALUES
+        <foreach collection="list" item="it" separator=",">
+            (#{it.id, typeHandler=com.komoxyz.hub.common.persistence.UuidTypeHandler},
+             #{it.ts},
+             #{it.eventType},
+             #{it.trackableA, typeHandler=com.komoxyz.hub.common.persistence.UuidTypeHandler},
+             #{it.trackableB, typeHandler=com.komoxyz.hub.common.persistence.UuidTypeHandler},
+             #{it.distance,jdbcType=REAL},
+             CASE WHEN #{it.lon,jdbcType=DOUBLE} IS NULL OR #{it.lat,jdbcType=DOUBLE} IS NULL THEN NULL
+                  ELSE ST_SetSRID(ST_MakePoint(#{it.lon,jdbcType=DOUBLE}, #{it.lat,jdbcType=DOUBLE},
+                                               COALESCE(#{it.z,jdbcType=DOUBLE}, 0)), 4326) END,
+             #{it.properties, typeHandler=com.komoxyz.hub.common.persistence.JsonbTypeHandler})
+        </foreach>
+        ON CONFLICT (id, ts) DO NOTHING
+    </insert>
+</mapper>

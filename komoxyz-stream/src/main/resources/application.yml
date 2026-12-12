@@ -1,0 +1,87 @@
+# ============================================================================
+# komoxyz-stream —— WS 订阅 / MQTT 出站
+#
+# 不开虚拟线程：WebSocket 本身就是 NIO 事件驱动，不占请求线程。
+# 无状态（订阅表在各实例内存）：每个实例用独立 consumer group 收全量消息，
+# 只推送自己持有的会话 —— 扩容不需要迁移任何订阅。
+# ============================================================================
+server:
+  # 宿主机直跑用设计端口；容器内由 SERVER_PORT=8080 覆盖（deploy/docker-compose.yml）。
+  port: ${SERVER_PORT:8084}
+  shutdown: graceful
+
+spring:
+  application:
+    name: komoxyz-stream
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+  data:
+    # 只读 zone / anchor 快照：订阅要 local 坐标时靠 zone 的标定参数算回去
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://hub:changeme@localhost:27017/komoxyz_hub?authSource=admin}
+      uuid-representation: standard
+      auto-index-creation: false
+    # 不配 redis：订阅表在本实例内存里，没有需要跨实例共享的状态（见 pom 注释）
+
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      discovery:
+        enabled: ${NACOS_DISCOVERY_ENABLED:true}
+
+rocketmq:
+  name-server: ${ROCKETMQ_NAMESRV_ADDR:localhost:9876}
+  producer:
+    group: komoxyz-stream
+
+komoxyz:
+  stream:
+    # consumer group 后缀 = 实例 id。每个实例独立成组才能收到全量（广播模式），
+    # 用同一个组会变成集群消费：消息被分摊，只有一部分会话能收到。
+    # 只允许 [A-Za-z0-9_-]（RocketMQ 的组名字符集），别填主机名带点的那种。
+    consumer-group: ${STREAM_CONSUMER_GROUP:komoxyz-stream}
+    instance-id: ${STREAM_INSTANCE_ID:local}
+    # topic 只能用下划线：RocketMQ 允许的字符集是 ^[%|a-zA-Z0-9_-]+$，
+    # 点号（hub.location.normalized）会让客户端在发送前直接抛 MQClientException。
+    location-topic: ${LOCATION_TOPIC:hub_location_normalized}
+    fence-event-topic: ${FENCE_EVENT_TOPIC:hub_fence_event}
+    collision-event-topic: ${COLLISION_EVENT_TOPIC:hub_collision_event}
+    entity-changed-topic: ${ENTITY_CHANGED_TOPIC:hub_entity_changed}
+    # zone/anchor 快照的兜底 TTL；主路径是 hub_entity_changed 精确失效
+    snapshot-ttl-seconds: ${STREAM_SNAPSHOT_TTL:60}
+    # WS 心跳（毫秒）：omlox 客户端空闲期较长，太短会误断
+    heartbeat-interval-ms: ${STREAM_HEARTBEAT_MS:30000}
+    # 允许的 Origin；* 是因为 omlox 客户端多为非浏览器，浏览器侧由网关统一管 CORS
+    allowed-origins: ${STREAM_ALLOWED_ORIGINS:*}
+    # 单帧上限：一次推送可能带多条位置，默认 8K 的容器缓冲区不够
+    max-text-message-bytes: ${STREAM_MAX_TEXT_BYTES:1048576}
+    # 同一会话的并发写保护（多条 topic 的消费线程可能同时写一个连接）
+    send-time-limit-ms: ${STREAM_SEND_TIME_LIMIT_MS:5000}
+    send-buffer-bytes: ${STREAM_SEND_BUFFER_BYTES:1048576}
+  mqtt:
+    # 本地无 EMQX 时可关掉：发布失败只记日志，不影响 WS 通道
+    enabled: ${MQTT_ENABLED:true}
+    broker-url: ${MQTT_BROKER_URL:tcp://localhost:1883}
+    # client id 会拼上实例 id：同一 broker 上两个实例用同一个 id 会互相踢下线
+    client-id: ${MQTT_CLIENT_ID:komoxyz-stream}
+    qos: 1
+    # 在途 QoS1 发布上限：Paho 默认 10，位置/围栏/碰撞三个消费组并发发时
+    # 多出来的会直接抛 "too many publishes in progress" 并丢消息
+    max-inflight: ${MQTT_MAX_INFLIGHT:64}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    com.komoxyz.hub: DEBUG

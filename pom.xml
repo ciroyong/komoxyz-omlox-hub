@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+      ==========================================================================
+      komoxyz-hub —— omlox hub 兼容定位中间件
+      ==========================================================================
+      groupId        com.komoxyz.hub
+      Java           21
+      Spring Boot    3.3.6   （-Djarmode=tools 需 3.3+；3.3 线 OSS 支持已结束，
+                              升级到 3.4/3.5 需同步核对 Spring Cloud / SCA 配套）
+      Spring Cloud   2023.0.3
+      SCA            2023.0.3.2 （配套 Spring Cloud 2023.0.3 / Boot 3.3.x）
+      ==========================================================================
+    -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.3.6</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.komoxyz.hub</groupId>
+    <artifactId>komoxyz-hub</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+
+    <name>komoxyz-hub</name>
+    <description>omlox hub 兼容定位中间件</description>
+
+    <modules>
+        <module>komoxyz-common</module>
+        <module>komoxyz-gateway</module>
+        <module>komoxyz-entity</module>
+        <module>komoxyz-ingest</module>
+        <module>komoxyz-geofence</module>
+        <module>komoxyz-stream</module>
+        <module>komoxyz-history</module>
+        <module>komoxyz-ops</module>
+    </modules>
+
+    <properties>
+        <java.version>21</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+
+        <spring-cloud.version>2023.0.3</spring-cloud.version>
+        <spring-cloud-alibaba.version>2023.0.3.2</spring-cloud-alibaba.version>
+        <mybatis-plus.version>3.5.7</mybatis-plus.version>
+        <rocketmq-spring.version>2.3.6</rocketmq-spring.version>
+        <paho.version>1.2.5</paho.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Spring Cloud：只 import BOM，版本由上面的 property 控制 -->
+            <dependency>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-dependencies</artifactId>
+                <version>${spring-cloud.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <!-- Spring Cloud Alibaba：带来 nacos-discovery / nacos-config 的版本管理 -->
+            <dependency>
+                <groupId>com.alibaba.cloud</groupId>
+                <artifactId>spring-cloud-alibaba-dependencies</artifactId>
+                <version>${spring-cloud-alibaba.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <!--
+              MyBatis-Plus 不在任何 BOM 内，必须显式管。
+              3.5.7 自带 jsqlparser；3.5.9+ 才拆包，那时要另引 mybatis-plus-jsqlparser。
+            -->
+            <dependency>
+                <groupId>com.baomidou</groupId>
+                <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+                <version>${mybatis-plus.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.baomidou</groupId>
+                <artifactId>mybatis-plus-core</artifactId>
+                <version>${mybatis-plus.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.apache.rocketmq</groupId>
+                <artifactId>rocketmq-spring-boot-starter</artifactId>
+                <version>${rocketmq-spring.version}</version>
+            </dependency>
+
+            <!--
+              Paho 不在 Spring Boot BOM 内。stream 只需要 outbound publish（没有订阅适配器），
+              所以不吃 spring-integration-mqtt 这层壳，直接引 MQTT 3.1.1 客户端。
+            -->
+            <dependency>
+                <groupId>org.eclipse.paho</groupId>
+                <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
+                <version>${paho.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.komoxyz.hub</groupId>
+                <artifactId>komoxyz-common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <pluginManagement>
+            <plugins>
+                <!--
+                  repackage 只在 7 个可部署模块里开，komoxyz-common 是 library，
+                  repackage 会让它变成一个不可被依赖的 fat jar。
+                -->
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+    </build>
+</project>

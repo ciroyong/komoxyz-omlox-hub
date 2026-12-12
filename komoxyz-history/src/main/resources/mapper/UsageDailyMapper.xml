@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  usage_daily：按 (day, tenant_id) upsert。
+
+  ⚠️ 两类字段的累加方式不同：
+  - 流量型（locationupdates / fenceevents / ...）：+ EXCLUDED.*
+  - 存量型（zones_no / fences_no / trackables_no / zone_sqm）：GREATEST(...)
+    用 + 会随每次上报无限增长，用量报表会离谱到无法解释。
+-->
+<mapper namespace="com.komoxyz.hub.history.repository.UsageDailyMapper">
+
+    <insert id="upsertDaily">
+        INSERT INTO usage_daily
+          (day, tenant_id, locationupdates, fenceevents, collisionevents,
+           proximityupdates, trackablemotions, zones_no, fences_no, trackables_no, zone_sqm)
+        VALUES
+          (#{day}, #{tenantId}, #{locationUpdates}, #{fenceEvents}, #{collisionEvents},
+           #{proximityUpdates}, #{trackableMotions}, #{zonesNo}, #{fencesNo}, #{trackablesNo}, #{zoneSqm})
+        ON CONFLICT (day, tenant_id) DO UPDATE SET
+          locationupdates  = usage_daily.locationupdates  + EXCLUDED.locationupdates,
+          fenceevents      = usage_daily.fenceevents      + EXCLUDED.fenceevents,
+          collisionevents  = usage_daily.collisionevents  + EXCLUDED.collisionevents,
+          proximityupdates = usage_daily.proximityupdates + EXCLUDED.proximityupdates,
+          trackablemotions = usage_daily.trackablemotions + EXCLUDED.trackablemotions,
+          zones_no         = GREATEST(usage_daily.zones_no,      EXCLUDED.zones_no),
+          fences_no        = GREATEST(usage_daily.fences_no,     EXCLUDED.fences_no),
+          trackables_no    = GREATEST(usage_daily.trackables_no, EXCLUDED.trackables_no),
+          zone_sqm         = GREATEST(usage_daily.zone_sqm,      EXCLUDED.zone_sqm)
+    </insert>
+</mapper>
